@@ -1,0 +1,4 @@
+*.cmake linguist-detectable=false
+CMakeLists.txt linguist-detectable=false
+*.cc linguist-language=C++
+*.h linguist-language=C++
