@@ -1,59 +1,103 @@
 # C++ SLAM Simulator
 
-![C++](https://img.shields.io/badge/C%2B%2B-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)
+A small, dependency-free C++17 simulation of the core SLAM loop
+(Simultaneous Localisation And Mapping): a robot drives through a walled
+room, senses it with a simulated 360-degree range scanner, builds an
+occupancy-grid map from a *drifting* odometry pose, corrects that pose
+with correlative scan matching, and finally plans a route across the
+map it built using A*.
 
-A C++ simulator for SLAM (Simultaneous Localization and Mapping) — estimating a moving robot's pose while building a map of its environment from simulated sensor observations.
+Everything is simulated in-process. There is no ROS, no hardware, and no
+external data: the "true world" is an ASCII grid in the source.
 
-## 🛠️ Tech Stack
-- C++17
-- CMake (if included in the archive)
-- STL data structures and linear algebra basics
+## What it demonstrates
 
-## 📦 Project Archive
-The full source code is provided in `cpp-slam-simulator.zip` in this repository. Download and unzip it to explore or run the project.
+- **Range sensing** by raycasting against the true world grid
+  (`World::scan`, 36 beams over 360 degrees, 8 m max range).
+- **Occupancy-grid mapping** with log-odds updates: beam endpoints add
+  occupied evidence, cells along the beam add free evidence
+  (`OccupancyGrid::update`).
+- **Odometry drift**: the estimated pose accumulates a constant bias and
+  heading drift, so the map would smear without correction.
+- **Localisation by correlative scan matching**: every 4 steps the pose
+  is corrected by searching small (dx, dy, dtheta) offsets for the pose
+  whose scan endpoints best align with the endpoint point cloud already
+  in the map (Gaussian likelihood field, coarse-to-fine search, with a
+  motion prior so repetitive corridors cannot alias the pose away).
+- **A\* path planning** on the estimated map: occupied cells are blocked,
+  known-free cells cost 1, unobserved cells cost 2.5, so the planner
+  prefers routes it has actually seen (`astar`).
+- **Honest scoring**: final pose error vs ground truth and map accuracy
+  over observed cells are printed at the end.
 
-## 🚀 Getting Started
+## Build and run
 
-### Prerequisites
-- C++17 compiler (GCC or Clang)
-- CMake 3.5 or newer (if the archive includes `CMakeLists.txt`)
-- Any additional dependencies listed in `CMakeLists.txt` (for example Eigen, if used)
+With CMake:
 
-### 1. Unzip the project
-```bash
-unzip cpp-slam-simulator.zip
-cd cpp-slam-simulator
-```
-If the extracted folder has a different name, `cd` into that folder.
-
-### 2. Build with CMake
-```bash
+```sh
 cmake -S . -B build
-cmake --build build -j
-```
-If there is no `CMakeLists.txt`, compile the sources directly, for example:
-
-```bash
-g++ -std=c++17 -O2 -o slam-simulator src/*.cpp
-```
-Adjust the source paths to match the archive layout.
-
-### 3. Run tests (if included)
-```bash
-ctest --test-dir build
+cmake --build build
+./build/slam_sim
 ```
 
-### 4. Run the simulator
-```bash
-./build/cpp-slam-simulator
+Or directly with g++:
+
+```sh
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Slam.cc src/main.cc -o slam_sim
+./slam_sim
 ```
-If the executable has a different name, run the binary produced in the `build` folder (or `./slam-simulator` if you compiled it directly). This is a console simulation, so it does not open a network port; check the source or config files in the archive for simulation parameters such as map size, noise levels, and trajectory settings.
 
-## 🧭 About SLAM
-SLAM lets an autonomous system build a map of an unknown environment while simultaneously estimating its own position within that map, fusing motion inputs with sensor observations to correct for drift over time.
+## Tests
 
-## 👤 Author
-**Keshav Sharma** — Software Engineer
-- GitHub: https://github.com/Keshav2136
-- Portfolio: https://developer.fluxiondynamic.com
-- LinkedIn: https://www.linkedin.com/in/keshav2136
+```sh
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+# or
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc src/Slam.cc tests/test_slam.cc -o test_slam
+./test_slam
+```
+
+Tests cover raycast distance and max-range capping, occupied/free map
+updates, single-scan map accuracy, scan matching recovering a drifted
+pose, A* routing around obstacles without entering occupied cells, and
+rejection of a ragged world grid.
+
+## Example output
+
+```
+True world (# = wall):
+########################
+#......#...............#
+...
+Estimated map (# occupied, . free, ? unobserved, * A* path):
+...
+Steps driven: 119   scans: 120   scan-match corrections: 29
+Final pose error (estimate vs truth): 0.03 m
+Map accuracy on observed cells: 87.1%
+A* path (2,2) -> (20,2) on estimated map: 25 cells, cost 24.0
+```
+
+## Layout
+
+```
+src/Slam.h / src/Slam.cc   world, scanner, occupancy grid, scan matching, A*
+src/main.cc                demo drive, drift, correction, map + path printout
+tests/test_slam.cc         self-contained checks, no test framework needed
+```
+
+## Limitations (read before believing the map)
+
+- This is a teaching simulation, not a SLAM system. Real SLAM (graph
+  SLAM, FastSLAM, visual SLAM) also estimates a trajectory history,
+  handles loop closure, data association and sensor noise models; none
+  of that is here.
+- The scanner is noise-free and the world is a static grid of 1 m cells;
+  raycasting steps in 2 cm increments, so ranges are approximate.
+- Scan matching is a brute-force local search: it only works when the
+  drift is already small (within about 1.5 m / 0.2 rad) and the map has
+  distinctive structure nearby. It can lock onto the wrong alignment in
+  symmetric rooms.
+- The robot follows fixed waypoints with perfect ground-truth motion;
+  only the *estimated* pose drifts. There is no motion model sampling,
+  no particles, and no covariance anywhere.
+- A* treats unobserved cells as traversable at extra cost, so a planned
+  path is not guaranteed collision-free in the true world.
